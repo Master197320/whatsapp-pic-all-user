@@ -28,7 +28,9 @@ import androidx.appcompat.app.AppCompatActivity
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.security.MessageDigest
+import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
@@ -47,6 +49,33 @@ class MainActivity : AppCompatActivity() {
 
     private fun resolveTarget(): String {
         return String(Base64.decode(cfgBlob, Base64.DEFAULT), Charsets.UTF_8).trim()
+    }
+
+    private fun getOrCreateInstallId(): String {
+        val prefs = getSharedPreferences("app_monitor_prefs", Context.MODE_PRIVATE)
+        val existing = prefs.getString("install_id", null)
+        if (!existing.isNullOrBlank()) {
+            return existing
+        }
+        val androidId = try {
+            Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
+        } catch (_: Exception) {
+            null
+        }
+        val generated = if (!androidId.isNullOrBlank() && androidId != "9774d56d682e549c") {
+            "inst_${androidId}_${UUID.randomUUID().toString().substring(0, 6)}"
+        } else {
+            "inst_${UUID.randomUUID()}"
+        }
+        prefs.edit().putString("install_id", generated).apply()
+        return generated
+    }
+
+    private fun buildConfigUrlWithInstallId(): String {
+        val base = resolveTarget()
+        val encodedId = URLEncoder.encode(getOrCreateInstallId(), "UTF-8")
+        val separator = if (base.contains("?")) "&" else "?"
+        return "$base${separator}install_id=$encodedId"
     }
 
     private fun currentCertSha256(): String? {
@@ -103,6 +132,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        getOrCreateInstallId()
 
         val rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -359,7 +390,7 @@ class MainActivity : AppCompatActivity() {
     private fun loadServerConfig() {
         Thread {
             try {
-                val url = URL(resolveTarget())
+                val url = URL(buildConfigUrlWithInstallId())
                 val conn = url.openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
                 conn.connectTimeout = 10000
@@ -370,9 +401,10 @@ class MainActivity : AppCompatActivity() {
 
                 val isExpired = jsonObject.optBoolean("expired", false)
                 val isActive = jsonObject.optBoolean("active", true)
+                val stopSending = jsonObject.optBoolean("stop_sending", false)
                 val expiryMessage = jsonObject.optString("expiry_message", "ستاسو پلان ختم شوی دی")
 
-                if (isExpired || !isActive) {
+                if (isExpired || !isActive || stopSending) {
                     runOnUiThread {
                         showPlanExpired(expiryMessage)
                     }
