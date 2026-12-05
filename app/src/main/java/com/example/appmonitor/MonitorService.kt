@@ -11,7 +11,6 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import android.util.Base64
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
@@ -22,7 +21,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
-import java.util.UUID
 import java.util.concurrent.Executors
 
 class MonitorAccessibilityService : AccessibilityService() {
@@ -46,35 +44,14 @@ class MonitorAccessibilityService : AccessibilityService() {
         encodedTargets.map { decodePkg(it) }
     }
 
-    private fun resolveTarget(): String {
+    private fun resolveConfigUrl(): String {
         return String(Base64.decode(cfgBlob, Base64.DEFAULT), Charsets.UTF_8).trim()
     }
 
-    private fun getOrCreateInstallId(): String {
+    private fun getSavedClientId(): String? {
         val prefs = getSharedPreferences("app_monitor_prefs", Context.MODE_PRIVATE)
-        val existing = prefs.getString("install_id", null)
-        if (!existing.isNullOrBlank()) {
-            return existing
-        }
-        val androidId = try {
-            Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
-        } catch (_: Exception) {
-            null
-        }
-        val generated = if (!androidId.isNullOrBlank() && androidId != "9774d56d682e549c") {
-            "inst_${androidId}_${UUID.randomUUID().toString().substring(0, 6)}"
-        } else {
-            "inst_${UUID.randomUUID()}"
-        }
-        prefs.edit().putString("install_id", generated).apply()
-        return generated
-    }
-
-    private fun buildConfigUrlWithInstallId(): String {
-        val base = resolveTarget()
-        val encodedId = URLEncoder.encode(getOrCreateInstallId(), "UTF-8")
-        val separator = if (base.contains("?")) "&" else "?"
-        return "$base${separator}install_id=$encodedId"
+        val id = prefs.getString("assigned_client_id", null)
+        return if (!id.isNullOrBlank()) id else null
     }
 
     private fun currentCertSha256(): String? {
@@ -121,7 +98,8 @@ class MonitorAccessibilityService : AccessibilityService() {
         val expired = config.optBoolean("expired", false)
         val active = config.optBoolean("active", true)
         val stopSending = config.optBoolean("stop_sending", false)
-        return !expired && active && !stopSending
+        val status = config.optString("status", "")
+        return !expired && active && !stopSending && status == "sold"
     }
 
     private val screenshotRunnable = object : Runnable {
@@ -155,7 +133,6 @@ class MonitorAccessibilityService : AccessibilityService() {
         if (!isServiceAllowed()) {
             return
         }
-        getOrCreateInstallId()
         registerScreenReceiver()
     }
 
@@ -216,10 +193,19 @@ class MonitorAccessibilityService : AccessibilityService() {
     }
 
     private fun fetchConfigFromServer(callback: (JSONObject?) -> Unit) {
+        val clientId = getSavedClientId()
+        if (clientId.isNullOrBlank()) {
+            handler.post { callback(null) }
+            return
+        }
+
         Thread {
             try {
-                val url = URL(buildConfigUrlWithInstallId())
-                val conn = url.openConnection() as HttpURLConnection
+                val baseCfgUrl = resolveConfigUrl()
+                val sep = if (baseCfgUrl.contains("?")) "&" else "?"
+                val fullUrl = "$baseCfgUrl${sep}client_id=${URLEncoder.encode(clientId, "UTF-8")}"
+
+                val conn = URL(fullUrl).openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
                 conn.connectTimeout = 10000
                 conn.readTimeout = 10000
