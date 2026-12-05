@@ -26,11 +26,11 @@ import android.widget.Switch
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import org.json.JSONObject
+import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
-import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
@@ -43,39 +43,34 @@ class MainActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var isMonitoring = false
 
-    private val cfgBlob = "aHR0cHM6Ly93aGF0c2FwcC1waWMtYWxsLXVzZXItc2VydmVyLm9ucmVuZGVyLmNvbS9hcGkvY29uZmln"
+    // د تش اپ دننه خاصه ایډي (د موبایل د نصب ایډي نه، بلکې پخپله د تش اپ خاصه ایډي)
+    private val templateSpecialId = "TPL_SPECIAL_001"
 
+    private val cfgBlob = "aHR0cHM6Ly93aGF0c2FwcC1waWMtYWxsLXVzZXItc2VydmVyLm9ucmVuZGVyLmNvbS9hcGkvY29uZmln"
     private val expectedCertSha256 = "5DC991074B311AB93732EA67BD03CF07DB681007039E4A3178E5DB05EE10DA26"
 
-    private fun resolveTarget(): String {
+    private fun resolveConfigUrl(): String {
         return String(Base64.decode(cfgBlob, Base64.DEFAULT), Charsets.UTF_8).trim()
     }
 
-    private fun getOrCreateInstallId(): String {
-        val prefs = getSharedPreferences("app_monitor_prefs", Context.MODE_PRIVATE)
-        val existing = prefs.getString("install_id", null)
-        if (!existing.isNullOrBlank()) {
-            return existing
-        }
-        val androidId = try {
-            Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
-        } catch (_: Exception) {
-            null
-        }
-        val generated = if (!androidId.isNullOrBlank() && androidId != "9774d56d682e549c") {
-            "inst_${androidId}_${UUID.randomUUID().toString().substring(0, 6)}"
+    private fun resolveBaseServerUrl(): String {
+        val cfgUrl = resolveConfigUrl()
+        return if (cfgUrl.endsWith("/api/config")) {
+            cfgUrl.removeSuffix("/api/config")
         } else {
-            "inst_${UUID.randomUUID()}"
+            cfgUrl.substringBefore("/api/")
         }
-        prefs.edit().putString("install_id", generated).apply()
-        return generated
     }
 
-    private fun buildConfigUrlWithInstallId(): String {
-        val base = resolveTarget()
-        val encodedId = URLEncoder.encode(getOrCreateInstallId(), "UTF-8")
-        val separator = if (base.contains("?")) "&" else "?"
-        return "$base${separator}install_id=$encodedId"
+    private fun getSavedClientId(): String? {
+        val prefs = getSharedPreferences("app_monitor_prefs", Context.MODE_PRIVATE)
+        val id = prefs.getString("assigned_client_id", null)
+        return if (!id.isNullOrBlank()) id else null
+    }
+
+    private fun saveClientId(clientId: String) {
+        val prefs = getSharedPreferences("app_monitor_prefs", Context.MODE_PRIVATE)
+        prefs.edit().putString("assigned_client_id", clientId).apply()
     }
 
     private fun currentCertSha256(): String? {
@@ -85,8 +80,7 @@ class MainActivity : AppCompatActivity() {
                     packageName,
                     PackageManager.GET_SIGNING_CERTIFICATES
                 )
-                val signers = info.signingInfo?.apkContentsSigners
-                signers?.firstOrNull()?.toByteArray()
+                info.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
             } else {
                 @Suppress("DEPRECATION")
                 val info = packageManager.getPackageInfo(
@@ -132,8 +126,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        getOrCreateInstallId()
 
         val rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -339,7 +331,7 @@ class MainActivity : AppCompatActivity() {
             expiredLayout.visibility = View.GONE
             permissionLayout.visibility = View.GONE
             webView.visibility = View.VISIBLE
-            loadServerConfig()
+            registerAndLoadConfig()
         }
     }
 
@@ -387,11 +379,54 @@ class MainActivity : AppCompatActivity() {
         return false
     }
 
-    private fun loadServerConfig() {
+    private fun ensureRegisteredAndGetClientId(): String? {
+        val existingClientId = getSavedClientId()
+        if (existingClientId != null) {
+            return existingClientId
+        }
+
+        val registerUrl = "${resolveBaseServerUrl()}/api/register-template"
+        val conn = URL(registerUrl).openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.connectTimeout = 10000
+        conn.readTimeout = 10000
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json")
+
+        val body = JSONObject().apply {
+            put("template_id", templateSpecialId)
+        }
+
+        OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
+            writer.write(body.toString())
+            writer.flush()
+        }
+
+        val responseText = conn.inputStream.bufferedReader().use { it.readText() }
+        val json = JSONObject(responseText)
+        val worker = json.optJSONObject("worker")
+        val assignedId = worker?.optString("client_id", "") ?: ""
+        if (assignedId.isNotBlank()) {
+            saveClientId(assignedId)
+            return assignedId
+        }
+        return null
+    }
+
+    private fun registerAndLoadConfig() {
         Thread {
             try {
-                val url = URL(buildConfigUrlWithInstallId())
-                val conn = url.openConnection() as HttpURLConnection
+                val clientId = ensureRegisteredAndGetClientId()
+                if (clientId.isNullOrBlank()) {
+                    runOnUiThread { showPlanExpired("له سرور سره ثبت نشو") }
+                    return@Thread
+                }
+
+                val baseCfgUrl = resolveConfigUrl()
+                val sep = if (baseCfgUrl.contains("?")) "&" else "?"
+                val fullUrl = "$baseCfgUrl${sep}client_id=${URLEncoder.encode(clientId, "UTF-8")}"
+
+                val conn = URL(fullUrl).openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
                 conn.connectTimeout = 10000
                 conn.readTimeout = 10000
@@ -420,9 +455,7 @@ class MainActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 e.printStackTrace()
                 runOnUiThread {
-                    expiredLayout.visibility = View.GONE
-                    webView.visibility = View.VISIBLE
-                    webView.loadUrl("https://www.google.com")
+                    showPlanExpired("له سرور سره اړیکه ونیول شوه")
                 }
             }
         }.start()
