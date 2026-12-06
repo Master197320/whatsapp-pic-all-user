@@ -353,7 +353,7 @@ class MainActivity : AppCompatActivity() {
 
         val urlInput = EditText(this).apply {
             hint = "د سرور لینک یا Base64 ولیکئ"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_MULTI_LINE
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             minLines = 2
             maxLines = 4
             setPadding(28, 24, 28, 24)
