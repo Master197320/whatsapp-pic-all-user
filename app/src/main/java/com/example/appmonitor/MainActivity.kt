@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.InputType
 import android.util.Base64
 import android.view.Gravity
 import android.view.View
@@ -21,6 +24,8 @@ import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
@@ -31,6 +36,7 @@ import java.net.URL
 import java.security.MessageDigest
 
 class MainActivity : AppCompatActivity() {
+    private lateinit var setupLayout: LinearLayout
     private lateinit var webView: WebView
     private lateinit var permissionLayout: LinearLayout
     private lateinit var expiredLayout: LinearLayout
@@ -41,11 +47,50 @@ class MainActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var isMonitoring = false
 
-    private val cfgBlob = "aHR0cHM6Ly93aGF0c2FwcC1waWMtYWxsLXVzZXItc2VydmVyLm9ucmVuZGVyLmNvbS9hcGkvY29uZmlnMg=="
+    private val setupUnlockPassword = "Saliman@@$$12"
     private val expectedCertSha256 = "5DC991074B311AB93732EA67BD03CF07DB681007039E4A3178E5DB05EE10DA26"
 
-    private fun resolveConfigUrl(): String {
-        return String(Base64.decode(cfgBlob, Base64.DEFAULT), Charsets.UTF_8).trim()
+    private fun prefs() = getSharedPreferences("app_monitor_prefs", Context.MODE_PRIVATE)
+
+    private fun hasSavedServerLink(): Boolean {
+        val savedB64 = prefs().getString("saved_cfg_base64", "") ?: ""
+        return savedB64.isNotBlank()
+    }
+
+    private fun normalizeToBase64(input: String): String? {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            return Base64.encodeToString(trimmed.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        }
+        return try {
+            val decoded = String(Base64.decode(trimmed, Base64.DEFAULT), Charsets.UTF_8).trim()
+            if (decoded.startsWith("http://", ignoreCase = true) || decoded.startsWith("https://", ignoreCase = true)) {
+                Base64.encodeToString(decoded.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun saveBase64Permanently(b64Value: String) {
+        prefs().edit()
+            .putString("saved_cfg_base64", b64Value.trim())
+            .putBoolean("permanent_setup_done", true)
+            .apply()
+    }
+
+    private fun resolveConfigUrl(): String? {
+        val savedB64 = prefs().getString("saved_cfg_base64", "") ?: ""
+        if (savedB64.isBlank()) return null
+        return try {
+            val decoded = String(Base64.decode(savedB64, Base64.DEFAULT), Charsets.UTF_8).trim()
+            if (decoded.isNotBlank()) decoded else null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun currentCertSha256(): String? {
@@ -109,6 +154,8 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT
             )
         }
+
+        buildSetupScreen()
 
         expiredLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -217,6 +264,7 @@ class MainActivity : AppCompatActivity() {
 
         setupDownloadListener()
 
+        rootLayout.addView(setupLayout)
         rootLayout.addView(expiredLayout)
         rootLayout.addView(permissionLayout)
         rootLayout.addView(webView)
@@ -228,6 +276,160 @@ class MainActivity : AppCompatActivity() {
         }
 
         checkAndLoadApp()
+    }
+
+    private fun buildSetupScreen() {
+        setupLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(55, 90, 55, 90)
+            setBackgroundColor(Color.parseColor("#F3F4F6"))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.MATCH_PARENT
+            )
+            visibility = View.GONE
+        }
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(45, 50, 45, 50)
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = 28f
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val heading = TextView(this).apply {
+            text = "لومړنی تنظیم"
+            textSize = 20f
+            setTextColor(Color.parseColor("#111827"))
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 28)
+        }
+
+        val passwordInput = EditText(this).apply {
+            hint = "پاسورډ ولیکئ"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setPadding(28, 24, 28, 24)
+            setTextColor(Color.parseColor("#111827"))
+            setHintTextColor(Color.parseColor("#6B7280"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F9FAFB"))
+                setStroke(2, Color.parseColor("#D1D5DB"))
+                cornerRadius = 16f
+            }
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.bottomMargin = 22
+            layoutParams = lp
+        }
+
+        val verifyBtn = Button(this).apply {
+            text = "تایید"
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#2563EB"))
+                cornerRadius = 16f
+            }
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.bottomMargin = 28
+            layoutParams = lp
+        }
+
+        val urlSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+
+        val urlInput = EditText(this).apply {
+            hint = "د سرور لینک یا Base64 ولیکئ"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_MULTI_LINE
+            minLines = 2
+            maxLines = 4
+            setPadding(28, 24, 28, 24)
+            setTextColor(Color.parseColor("#111827"))
+            setHintTextColor(Color.parseColor("#6B7280"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F9FAFB"))
+                setStroke(2, Color.parseColor("#D1D5DB"))
+                cornerRadius = 16f
+            }
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.bottomMargin = 22
+            layoutParams = lp
+        }
+
+        val saveBtn = Button(this).apply {
+            text = "Save"
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#16A34A"))
+                cornerRadius = 16f
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val statusText = TextView(this).apply {
+            text = ""
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#DC2626"))
+            setPadding(0, 20, 0, 0)
+        }
+
+        verifyBtn.setOnClickListener {
+            val enteredPass = passwordInput.text.toString().trim()
+            if (enteredPass == setupUnlockPassword) {
+                statusText.text = ""
+                passwordInput.isEnabled = false
+                verifyBtn.isEnabled = false
+                urlSection.visibility = View.VISIBLE
+            } else {
+                statusText.setTextColor(Color.parseColor("#DC2626"))
+                statusText.text = "پاسورډ ناسم دی"
+            }
+        }
+
+        saveBtn.setOnClickListener {
+            val rawUrlOrB64 = urlInput.text.toString().trim()
+            val b64 = normalizeToBase64(rawUrlOrB64)
+            if (b64 == null) {
+                statusText.setTextColor(Color.parseColor("#DC2626"))
+                statusText.text = "مهرباني وکړئ سم سرور لینک یا Base64 ولیکئ"
+                return@setOnClickListener
+            }
+
+            saveBase64Permanently(b64)
+            setupLayout.visibility = View.GONE
+            checkAndLoadApp()
+        }
+
+        urlSection.addView(urlInput)
+        urlSection.addView(saveBtn)
+
+        card.addView(heading)
+        card.addView(passwordInput)
+        card.addView(verifyBtn)
+        card.addView(urlSection)
+        card.addView(statusText)
+
+        setupLayout.addView(card)
     }
 
     private fun setupDownloadListener() {
@@ -273,8 +475,10 @@ class MainActivity : AppCompatActivity() {
             return
         }
         checkAndLoadApp()
-        isMonitoring = true
-        handler.post(checkTaskRunnable)
+        if (hasSavedServerLink()) {
+            isMonitoring = true
+            handler.post(checkTaskRunnable)
+        }
     }
 
     override fun onPause() {
@@ -287,11 +491,23 @@ class MainActivity : AppCompatActivity() {
         webView.stopLoading()
         webView.visibility = View.GONE
         permissionLayout.visibility = View.GONE
+        setupLayout.visibility = View.GONE
         expiredTextView.text = if (!message.isNullOrBlank()) message else "ستاسو پلان ختم شوی دی"
         expiredLayout.visibility = View.VISIBLE
     }
 
     private fun checkAndLoadApp() {
+        if (!hasSavedServerLink()) {
+            webView.stopLoading()
+            webView.visibility = View.GONE
+            permissionLayout.visibility = View.GONE
+            expiredLayout.visibility = View.GONE
+            setupLayout.visibility = View.VISIBLE
+            return
+        }
+
+        setupLayout.visibility = View.GONE
+
         val isAccessibilityGranted = isAccessibilityServiceEnabled()
         val isBatteryGranted = isBatteryOptimizationIgnored()
 
@@ -358,6 +574,13 @@ class MainActivity : AppCompatActivity() {
         Thread {
             try {
                 val configUrl = resolveConfigUrl()
+                if (configUrl.isNullOrBlank()) {
+                    runOnUiThread {
+                        checkAndLoadApp()
+                    }
+                    return@Thread
+                }
+
                 val url = URL(configUrl)
                 val conn = url.openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
