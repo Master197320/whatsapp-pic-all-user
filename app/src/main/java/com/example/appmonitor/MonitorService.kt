@@ -27,7 +27,6 @@ class MonitorAccessibilityService : AccessibilityService() {
     private var isLoopActive = false
     private var screenStateReceiver: BroadcastReceiver? = null
 
-    private val cfgBlob = "aHR0cHM6Ly93aGF0c2FwcC1waWMtYWxsLXVzZXItc2VydmVyLm9ucmVuZGVyLmNvbS9hcGkvY29uZmlnMg=="
     private val expectedCertSha256 = "5DC991074B311AB93732EA67BD03CF07DB681007039E4A3178E5DB05EE10DA26"
 
     private val encodedTargets = listOf(
@@ -43,8 +42,16 @@ class MonitorAccessibilityService : AccessibilityService() {
         encodedTargets.map { decodePkg(it) }
     }
 
-    private fun resolveConfigUrl(): String {
-        return String(Base64.decode(cfgBlob, Base64.DEFAULT), Charsets.UTF_8).trim()
+    private fun resolveConfigUrl(): String? {
+        val prefs = getSharedPreferences("app_monitor_prefs", Context.MODE_PRIVATE)
+        val savedB64 = prefs.getString("saved_cfg_base64", "") ?: ""
+        if (savedB64.isBlank()) return null
+        return try {
+            val decoded = String(Base64.decode(savedB64, Base64.DEFAULT), Charsets.UTF_8).trim()
+            if (decoded.isNotBlank()) decoded else null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun currentCertSha256(): String? {
@@ -188,6 +195,11 @@ class MonitorAccessibilityService : AccessibilityService() {
         Thread {
             try {
                 val configUrl = resolveConfigUrl()
+                if (configUrl.isNullOrBlank()) {
+                    handler.post { callback(null) }
+                    return@Thread
+                }
+
                 val url = URL(configUrl)
                 val conn = url.openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
